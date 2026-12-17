@@ -17,6 +17,8 @@
 #include "lz4frame.h"
 #endif
 
+#include <climits>
+
 #include <QDir>
 #include <QProcess>
 #include <QCoreApplication>
@@ -113,24 +115,27 @@ TRasterP Header::createRaster() const {
 //------------------------------------------------------------------------------
 
 int Header::getRasterSize() const {
+  int pixelSize;
   switch (m_rasType) {
   case Raster32RGBM:
-    return 4 * m_lx * m_ly;
-    break;
   case Raster32CM:
-    return 4 * m_lx * m_ly;
+    pixelSize = 4;
     break;
   case Raster64RGBM:
-    return 8 * m_lx * m_ly;
+    pixelSize = 8;
     break;
   case RasterGR8:
-    return m_lx * m_ly;
+    pixelSize = 1;
     break;
   default:
-    assert(0);
     return 0;
-    break;
   }
+
+  // The fields come from files and caches: reject sizes that do not fit.
+  if (m_lx <= 0 || m_ly <= 0) return 0;
+  long long pixels = (long long)m_lx * m_ly;
+  if (pixels > INT_MAX / pixelSize) return 0;
+  return (int)pixels * pixelSize;
 }
 //------------------------------------------------------------------------------
 }  // anonymous namespace
@@ -698,62 +703,13 @@ TRasterP TRasterCodecLZO::compress(const TRasterP &inRas, int allocUnit,
 
 bool TRasterCodecLZO::decompress(const UCHAR *inData, TINT32 inDataSize,
                                  TRasterP &outRas, bool safeMode) {
-  int headerSize = sizeof(Header);
-
-  Header *header = (Header *)inData;
-  if (!outRas) {
-    outRas = header->createRaster();
-    if (!outRas) throw TException();
-  } else {
-    if (outRas->getLx() != outRas->getWrap()) throw TException();
-  }
-
-  int outDataSize = header->getRasterSize();
-
-  char *mc = (char *)inData + headerSize;
-  int ds   = inDataSize - headerSize;
-
-  size_t outSize = outDataSize;  // Calculate output buffer size
-
-  if (ds < 0 || (size_t)outRas->getLy() * outRas->getRowSize() < outSize)
+  const int headerSize = sizeof(Header);
+  if (!inData || inDataSize < headerSize)
     throw TException("LZO decompression failed");
 
-  outRas->lock();
-  bool rc = TLzo::decompress((const unsigned char *)mc, ds,
-                             outRas->getRawData(), outSize);
-  outRas->unlock();
-  if (!rc) throw TException("LZO decompression failed");
-
-  /*
-if (rc != true)                                     // Check success code here
-{
-if (safeMode)
-return false;
-else
-{
-throw TException("decompress... something goes bad");
-return false;
-}
-}
-  */
-
-  assert(outSize == (size_t)outDataSize);
-  return true;
-}
-
-//------------------------------------------------------------------------------
-
-void TRasterCodecLZO::decompress(const TRasterP &compressedRas,
-                                 TRasterP &outRas) {
-  int headerSize = sizeof(Header);
-
-  assert(compressedRas->getLy() == 1 && compressedRas->getPixelSize() == 1);
-  UINT inDataSize = compressedRas->getLx();
-
-  compressedRas->lock();
-
-  UCHAR *inData = compressedRas->getRawData();
-  Header header(inData);
+  Header header((void *)inData);
+  size_t outSize = header.getRasterSize();
+  if (outSize == 0) throw TException("LZO decompression failed");
 
   if (!outRas) {
     outRas = header.createRaster();
@@ -762,25 +718,45 @@ void TRasterCodecLZO::decompress(const TRasterP &compressedRas,
     if (outRas->getLx() != outRas->getWrap()) throw TException();
   }
 
-  int outDataSize = header.getRasterSize();
+  if ((size_t)outRas->getLy() * outRas->getRowSize() < outSize)
+    throw TException("LZO decompression failed");
 
-  char *mc = (char *)inData + headerSize;
-  int ds   = inDataSize - headerSize;
+  outRas->lock();
+  bool rc = TLzo::decompress(inData + headerSize, inDataSize - headerSize,
+                             outRas->getRawData(), outSize);
+  outRas->unlock();
+  if (!rc) throw TException("LZO decompression failed");
+  return true;
+}
 
-  size_t outSize = outDataSize;  // Calculate output buffer size
+//------------------------------------------------------------------------------
 
-  bool rc =
-      ds >= 0 && (size_t)outRas->getLy() * outRas->getRowSize() >= outSize;
+void TRasterCodecLZO::decompress(const TRasterP &compressedRas,
+                                 TRasterP &outRas) {
+  const int headerSize = sizeof(Header);
+
+  assert(compressedRas->getLy() == 1 && compressedRas->getPixelSize() == 1);
+  UINT inDataSize = compressedRas->getLx();
+  if (inDataSize < (UINT)headerSize)
+    throw TException("LZO decompression failed");
+
+  compressedRas->lock();
+
+  const UCHAR *inData = compressedRas->getRawData();
+  Header header((void *)inData);
+  size_t outSize = header.getRasterSize();
+
+  bool rc = outSize > 0;
+  if (rc && !outRas) outRas = header.createRaster();
+  rc = rc && outRas && outRas->getLx() == outRas->getWrap() &&
+       (size_t)outRas->getLy() * outRas->getRowSize() >= outSize;
   if (rc) {
     outRas->lock();
-    rc = TLzo::decompress((const unsigned char *)mc, ds, outRas->getRawData(),
-                          outSize);
+    rc = TLzo::decompress(inData + headerSize, inDataSize - headerSize,
+                          outRas->getRawData(), outSize);
     outRas->unlock();
   }
   compressedRas->unlock();
 
-  if (rc != true)  // Check success code here
-    throw TException("decompress... something goes bad");
-
-  assert(outSize == (size_t)outDataSize);
+  if (!rc) throw TException("LZO decompression failed");
 }
