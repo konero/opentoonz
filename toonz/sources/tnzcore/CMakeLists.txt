@@ -82,6 +82,7 @@ set(HEADERS ${MOC_HEADERS}
     ../include/tlevel_io.h
     ../include/tcachedlevel.h
     ../include/tcodec.h
+    ../include/tlzo.h
     ../include/trasterimage.h
     ../include/tcolorstyles.h
     ../include/tfont.h
@@ -178,6 +179,7 @@ set(SOURCES
     ../common/timage_io/timage_io.cpp
     ../common/timage_io/tlevel_io.cpp
     ../common/trasterimage/tcodec.cpp
+    ../common/trasterimage/tlzo.cpp
     ../common/trasterimage/trasterimage.cpp
     ../common/tvrender/tcolorstyles.cpp
     ../common/tvrender/tellipticbrush.cpp

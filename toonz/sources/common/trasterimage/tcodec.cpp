@@ -1,6 +1,7 @@
 
 
 #include "tcodec.h"
+#include "tlzo.h"
 #include "trastercm.h"
 #include "tpixel.h"
 #include "tbigmemorymanager.h"
@@ -591,28 +592,6 @@ bool lzoCompress(const QByteArray src, QByteArray &dst) {
   return process.exitCode() == 0;
 }
 
-bool lzoDecompress(const QByteArray src, int dstSize, QByteArray &dst) {
-#ifdef _WIN32
-  QDir exeDir;
-  if (QCoreApplication::applicationName() == "ToonzPreview") {
-    QStringList paths = QCoreApplication::libraryPaths();
-    exeDir            = QDir(paths.first());
-    exeDir.cdUp();
-  } else
-    exeDir = QDir(QCoreApplication::applicationDirPath());
-#else
-  QDir exeDir(QCoreApplication::applicationDirPath());
-#endif  // _WIN32
-  QString decompressExe = exeDir.filePath("lzodecompress");
-  QProcess process;
-  process.start(decompressExe, QStringList() << QString::number(dstSize)
-                                             << QString::number(src.size()));
-  if (!process.waitForStarted()) return false;
-  process.write(src);
-  if (!process.waitForFinished()) return false;
-  dst = process.readAll();
-  return process.exitCode() == 0 && dst.size() == dstSize;
-}
 }  // namespace
 
 //------------------------------------------------------------------------------
@@ -736,16 +715,14 @@ bool TRasterCodecLZO::decompress(const UCHAR *inData, TINT32 inDataSize,
 
   size_t outSize = outDataSize;  // Calculate output buffer size
 
-  QByteArray decompressedBuffer;
-  if (!lzoDecompress(QByteArray(mc, ds), outSize, decompressedBuffer))
+  if (ds < 0 || (size_t)outRas->getLy() * outRas->getRowSize() < outSize)
     throw TException("LZO decompression failed");
 
   outRas->lock();
-  memcpy(outRas->getRawData(), decompressedBuffer.data(),
-         decompressedBuffer.size());
-  bool rc = true;
-
+  bool rc = TLzo::decompress((const unsigned char *)mc, ds,
+                             outRas->getRawData(), outSize);
   outRas->unlock();
+  if (!rc) throw TException("LZO decompression failed");
 
   /*
 if (rc != true)                                     // Check success code here
@@ -792,17 +769,14 @@ void TRasterCodecLZO::decompress(const TRasterP &compressedRas,
 
   size_t outSize = outDataSize;  // Calculate output buffer size
 
-  char *outData = (char *)outRas->getRawData();
-
-  QByteArray decompressedBuffer;
-  if (!lzoDecompress(QByteArray(mc, ds), outSize, decompressedBuffer))
-    throw TException("LZO decompression failed");
-  outRas->lock();
-  memcpy(outRas->getRawData(), decompressedBuffer.data(),
-         decompressedBuffer.size());
-  bool rc = true;
-
-  outRas->unlock();
+  bool rc =
+      ds >= 0 && (size_t)outRas->getLy() * outRas->getRowSize() >= outSize;
+  if (rc) {
+    outRas->lock();
+    rc = TLzo::decompress((const unsigned char *)mc, ds, outRas->getRawData(),
+                          outSize);
+    outRas->unlock();
+  }
   compressedRas->unlock();
 
   if (rc != true)  // Check success code here
